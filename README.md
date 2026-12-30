@@ -5,11 +5,12 @@ plugin and does not need a Moodle installation.
 
 ## Status
 
-**Early development (Milestone 2).** The checks listed below are implemented and print their findings to the
+**Early development (Milestone 3).** The checks listed below are implemented and print their findings to the
 terminal. This is not a complete audit. Report files are not generated yet: the `report` settings are validated but
 not used.
 
 The tool provides evidence and recommendations from database metadata. It cannot find every performance problem.
+It is an independent project and not an official Moodle product.
 
 ## Requirements
 
@@ -60,8 +61,8 @@ All keys are required, except `database.tls`:
 | `database.prefix`       | Moodle table prefix: lowercase letters, digits, `_`; at most 32 characters. Use `''` for none |
 | `database.tls`          | Optional, see [TLS](#tls)                                                         |
 | `audit.profile`         | `free`                                                                            |
-| `audit.timeout`         | Seconds, 1-300. Limits connecting only, **not** the duration of queries            |
-| `audit.top_tables`      | Number of tables listed by DB-004, 1-1000                                         |
+| `audit.timeout`         | Seconds, 1-300. Limits connecting only, **not** the duration of queries. On PostgreSQL, waiting for locks is [limited separately](docs/databases.md#locked-tables-on-postgresql) |
+| `audit.top_tables`      | Number of tables covered by DB-004 to DB-007, 1-1000                              |
 | `report.format`         | `html`. Not used yet                                                              |
 | `report.output`         | Report path. Not used yet                                                         |
 
@@ -100,8 +101,8 @@ php bin/audit audit --config=config/audit.yaml
 | 0         | Success                                                     |
 | 1         | Unexpected error                                            |
 | 2         | Missing or invalid configuration                            |
-| 3         | Database connection failed                                  |
-| 4         | No audit was performed, because no checks were available    |
+| 3         | Database connection failed, or was lost during the audit    |
+| 4         | No audit was performed, although the connection works       |
 
 `audit` returns 0 when it ran, **whatever it found**. Read the findings: 0 does not mean that there are no problems.
 
@@ -113,24 +114,50 @@ php bin/audit audit --config=config/audit.yaml
 | DB-002  | Database engine and server version, and whether this tool supports them                     |
 | DB-003  | Database size                                                                               |
 | DB-004  | Largest tables, with **estimated** row numbers. `audit.top_tables` sets how many are listed |
+| DB-005  | Data and index sizes of the largest tables, with engine-specific storage details            |
+| DB-006  | Indexes of the largest tables: columns, uniqueness, type and state, and tables without any   |
+| DB-007  | Row estimates and, on PostgreSQL, the recorded vacuum and analyze runs                       |
+| DB-008  | Whether seven selected Moodle core table names exist for the configured prefix              |
 | ACC-001 | Write privileges of the account. Conservative: finding none is not proof of read-only access |
 
 Severities: `critical`, `warning`, `info`, `pass`, and `unknown` when something could not be determined.
 For ACC-001, `warning` means that write privileges were found, `unknown` that the inspection was inconclusive, and
 `info` that none were found. See [docs/security.md](docs/security.md#what-the-privilege-inspection-verifies).
 
+Some limits to keep in mind, explained in [docs/databases.md](docs/databases.md):
+
+- Row numbers, dead rows and cardinalities are estimates, never exact counts.
+- DB-006 is an inventory. It does not show that an index is unused, redundant or safe to drop. The only `warning` is
+  for PostgreSQL indexes that the server marks as invalid or not ready.
+- Index expressions and conditions in DB-006 can contain sensitive or personal values. Review them before sharing a
+  report.
+- DB-007 has no maintenance history on MySQL, because its regular metadata does not show when statistics were last
+  maintained.
+- MySQL only shows tables on which the account has a privilege. Others are missing from the results without notice.
+- On PostgreSQL, a direct connection is recommended. PgBouncer in transaction mode is
+  [tested as well](docs/databases.md#connection-poolers), other poolers are not.
+- DB-008 compares table names only. It neither identifies the Moodle version nor proves that a database is, or is not,
+  a working Moodle database.
+
 The checks only read metadata. They do not count rows or scan Moodle tables.
 
 ## Docker development environment
 
 It provides PHP 8.2, MySQL 8.0 and PostgreSQL 15 with development-only credentials, a few sample tables, a read-only
-account (`moodle_audit`) and generated TLS certificates.
+account (`moodle_audit`), generated TLS certificates, and PgBouncer for the integration tests.
 
 ```bash
 cp .env.example .env          # on Linux, also set HOST_UID and HOST_GID
-docker compose up -d --build --wait
+docker compose up -d --build --wait php
 docker compose exec php composer install
 docker compose exec php composer test
+```
+
+This starts PHP and the databases it needs, without building or starting PgBouncer. The integration tests need
+PgBouncer as well, so start all services first:
+
+```bash
+docker compose up -d --build --wait
 docker compose exec php composer test:integration
 ```
 

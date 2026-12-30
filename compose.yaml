@@ -33,11 +33,18 @@ services:
       AUDIT_TEST_MYSQL_DATABASE: ${DEV_DB_NAME}
       AUDIT_TEST_MYSQL_USERNAME: ${DEV_DB_USER}
       AUDIT_TEST_MYSQL_PASSWORD: ${DEV_DB_PASSWORD}
+      # Used by the integration tests to create and drop their own database and accounts
+      AUDIT_TEST_MYSQL_ADMIN_USERNAME: root
+      AUDIT_TEST_MYSQL_ADMIN_PASSWORD: ${DEV_MYSQL_ROOT_PASSWORD}
       AUDIT_TEST_PGSQL_HOST: postgres
       AUDIT_TEST_PGSQL_PORT: 5432
       AUDIT_TEST_PGSQL_DATABASE: ${DEV_DB_NAME}
       AUDIT_TEST_PGSQL_USERNAME: ${DEV_DB_USER}
       AUDIT_TEST_PGSQL_PASSWORD: ${DEV_DB_PASSWORD}
+      AUDIT_TEST_PGSQL_ADMIN_USERNAME: ${DEV_DB_USER}
+      AUDIT_TEST_PGSQL_ADMIN_PASSWORD: ${DEV_DB_PASSWORD}
+      AUDIT_TEST_PGSQL_POOLER_HOST: pgbouncer
+      AUDIT_TEST_PGSQL_POOLER_PORT: 6432
     depends_on:
       mysql:
         condition: service_healthy
@@ -88,6 +95,16 @@ services:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 5s
+      retries: 30
+
+  # Only for the integration tests, so no other service depends on it. "docker compose up --wait"
+  # waits until it is ready. It is not published to the host.
+  pgbouncer:
+    build: ./docker/pgbouncer
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 6432"]
+      interval: 2s
+      timeout: 2s
       retries: 30
 
 volumes:

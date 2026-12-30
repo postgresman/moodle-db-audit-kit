@@ -22,8 +22,8 @@ final class AdapterSqlSafetyTest extends TestCase
      */
     public static function adapters(): iterable
     {
-        yield 'mysql' => [MySqlAdapter::class, 6];
-        yield 'pgsql' => [PostgreSqlAdapter::class, 10];
+        yield 'mysql' => [MySqlAdapter::class, 12];
+        yield 'pgsql' => [PostgreSqlAdapter::class, 16];
     }
 
     /**
@@ -40,7 +40,7 @@ final class AdapterSqlSafetyTest extends TestCase
 
         self::assertCount($expectedQueries, $connection->queries);
 
-        foreach ($connection->queries as $query) {
+        foreach ([...$connection->lockTimeoutQueries, ...$connection->queries] as $query) {
             // Privilege names such as 'INSERT' are only ever arguments of has_*_privilege().
             $statement = preg_replace("/'[^']*'/", "''", $query) ?? '';
 
@@ -60,6 +60,11 @@ final class AdapterSqlSafetyTest extends TestCase
         $adapter->getServerInfo();
         $adapter->getDatabaseSize();
         $adapter->getLargestTables(5);
+        $adapter->getTableStorage(5);
+        $adapter->getIndexes(5);
+        $adapter->getStatistics(5);
+        // The names must be bound, never part of the SQL.
+        $adapter->recognizeTables(['mdl_user', 'mdl_course']);
         $adapter->inspectAccess();
     }
 }

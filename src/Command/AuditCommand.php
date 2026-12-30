@@ -8,6 +8,10 @@ use MoodleDbAuditKit\Check\ConnectionCheck;
 use MoodleDbAuditKit\Configuration\ConfigurationLoader;
 use MoodleDbAuditKit\Database\AuditContextFactory;
 use MoodleDbAuditKit\Database\ConnectionException;
+use MoodleDbAuditKit\Database\ConnectionLostException;
+use MoodleDbAuditKit\Database\LockTimeoutException;
+use MoodleDbAuditKit\Database\MetadataUnavailableException;
+use MoodleDbAuditKit\DTO\AuditContext;
 use MoodleDbAuditKit\DTO\Configuration;
 use MoodleDbAuditKit\DTO\Severity;
 use MoodleDbAuditKit\Support\CheckRegistry;
@@ -36,6 +40,20 @@ final class AuditCommand extends ConfiguredCommand
             $this->writeError($output, 'The audit was not performed.');
 
             return ExitCode::CONNECTION_FAILED;
+        } catch (ConnectionLostException $exception) {
+            $this->renderer->render(ConnectionCheck::connectionFailed($configuration->database->driver), $output);
+            $this->writeError($output, $exception->getMessage());
+            $this->writeError($output, 'The audit was not performed.');
+
+            return ExitCode::CONNECTION_FAILED;
+        } catch (LockTimeoutException $exception) {
+            $this->writeError($output, 'The database connection works. ' . $exception->getMessage());
+            $this->writeError(
+                $output,
+                'The audit was not performed, because it could wait for locked tables without limit.',
+            );
+
+            return ExitCode::NOT_IMPLEMENTED;
         }
 
         $executed = [];
@@ -54,6 +72,12 @@ final class AuditCommand extends ConfiguredCommand
 
                 if ($finding->code === ConnectionCheck::CODE && $finding->severity === Severity::Critical) {
                     $this->writeError($output, 'The audit was not completed.');
+
+                    return ExitCode::CONNECTION_FAILED;
+                }
+
+                if ($finding->severity === Severity::Unknown && $this->isConnectionLost($context)) {
+                    $this->writeError($output, 'The database connection was lost. The audit was not completed.');
 
                     return ExitCode::CONNECTION_FAILED;
                 }
@@ -80,5 +104,18 @@ final class AuditCommand extends ConfiguredCommand
         $output->writeln('Report files are not implemented yet: the "report" settings were not used.');
 
         return Command::SUCCESS;
+    }
+
+    private function isConnectionLost(AuditContext $context): bool
+    {
+        try {
+            $context->adapter->ping();
+        } catch (ConnectionLostException) {
+            return true;
+        } catch (MetadataUnavailableException) {
+            // The connection has another problem, which the findings report.
+        }
+
+        return false;
     }
 }

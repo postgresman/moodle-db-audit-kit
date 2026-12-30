@@ -18,12 +18,14 @@ use MoodleDbAuditKit\DTO\AuditFinding;
 use MoodleDbAuditKit\DTO\Severity;
 use MoodleDbAuditKit\Support\CheckRegistry;
 use MoodleDbAuditKit\Tests\Fixtures\ConfigurationFixture;
+use MoodleDbAuditKit\Tests\Fixtures\RecordingConnection;
 use PDO;
 use PDOException;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\ApplicationTester;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\Yaml\Yaml;
 
 final class ApplicationTest extends TestCase
 {
@@ -48,6 +50,19 @@ final class ApplicationTest extends TestCase
         foreach (['version', 'connection:test', 'audit'] as $command) {
             self::assertMatchesRegularExpression('/^\s+' . $command . '\s/m', $tester->getDisplay());
         }
+    }
+
+    public function testAllChecksAreRegistered(): void
+    {
+        $codes = [];
+
+        foreach (Application::checks()->all() as $check) {
+            $codes[] = $check->getName();
+        }
+
+        self::assertSame([
+            'DB-001', 'DB-002', 'DB-003', 'DB-004', 'DB-005', 'DB-006', 'DB-007', 'DB-008', 'ACC-001',
+        ], $codes);
     }
 
     public function testVersionShowsTheApplicationVersion(): void
@@ -124,6 +139,113 @@ final class ApplicationTest extends TestCase
         self::assertStringNotContainsString('moodle_audit', $tester->getDisplay());
     }
 
+    public function testAuditReportsAConnectionLostWhileSettingTheLockTimeout(): void
+    {
+        $tester = $this->executePostgreSqlAudit(
+            new RecordingConnection([], RecordingConnection::connectionLost()),
+        );
+
+        self::assertSame(ExitCode::CONNECTION_FAILED, $tester->getStatusCode());
+        $text = $tester->getDisplay(true);
+        self::assertStringContainsString('[CRITICAL] DB-001', $text);
+        self::assertStringContainsString('The database connection was lost.', $text);
+        self::assertStringContainsString('(SQLSTATE HY000)', $text);
+        self::assertStringEndsWith("The audit was not performed.\n", $text);
+        self::assertStringNotContainsString('connection works', $text);
+        self::assertStringNotContainsString('T-001', $text);
+        self::assertStringNotContainsString('secret', $text);
+        self::assertStringNotContainsString(ConfigurationFixture::PASSWORD, $text);
+    }
+
+    public function testAuditStopsWhenTheConnectionIsLost(): void
+    {
+        // The check reports the failure as unknown, and the connection turns out to be lost.
+        $connection = new RecordingConnection(['alive' => [['alive' => 1]]]);
+        $check = $this->createStub(AuditCheckInterface::class);
+        $check->method('getName')->willReturn('T-001');
+        $check->method('supports')->willReturn(true);
+        $check->method('run')->willReturnCallback(static function () use ($connection): array {
+            $connection->lost = true;
+
+            return [new AuditFinding('T-001', Severity::Unknown, 'Title', 'Description')];
+        });
+        $next = $this->createMock(AuditCheckInterface::class);
+        $next->method('getName')->willReturn('T-002');
+        $next->expects(self::never())->method('run');
+        $tester = $this->executePostgreSqlAudit($connection, $check, $next);
+
+        self::assertSame(ExitCode::CONNECTION_FAILED, $tester->getStatusCode());
+        $text = $tester->getDisplay(true);
+        self::assertStringContainsString('[UNKNOWN] T-001', $text);
+        self::assertStringEndsWith("The database connection was lost. The audit was not completed.\n", $text);
+        self::assertStringNotContainsString('secret', $text);
+    }
+
+    public function testAuditContinuesAfterAnUnknownResultOnAUsableConnection(): void
+    {
+        $tester = $this->auditTester(
+            static fn (): PDO => new RecordingConnection(['alive' => [['alive' => 1]]]),
+            new AuditFinding('T-001', Severity::Unknown, 'Title', 'Description'),
+            new AuditFinding('T-002', Severity::Info, 'Title', 'Description'),
+        );
+
+        self::assertSame(Command::SUCCESS, $tester->execute(['--config' => self::CONFIG]));
+        self::assertStringContainsString('Findings: 1 unknown, 1 info.', $tester->getDisplay());
+    }
+
+    private function executePostgreSqlAudit(PDO $connection, AuditCheckInterface ...$checks): CommandTester
+    {
+        $file = tempnam(sys_get_temp_dir(), 'audit');
+        self::assertNotFalse($file);
+        $data = ConfigurationFixture::data();
+        $data['database']['driver'] = 'pgsql';
+        file_put_contents($file, Yaml::dump($data));
+        $registry = new CheckRegistry();
+        array_map($registry->register(...), $checks);
+        $tester = new CommandTester(new AuditCommand(
+            new ConfigurationLoader(),
+            new AuditContextFactory(new ConnectionFactory(['pgsql'], static fn (): PDO => $connection)),
+            $registry,
+            new FindingRenderer(),
+        ));
+
+        try {
+            $tester->execute(['--config' => $file]);
+        } finally {
+            unlink($file);
+        }
+
+        return $tester;
+    }
+
+    public function testAuditReportsThatTheLockTimeoutCouldNotBeSet(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'audit');
+        self::assertNotFalse($file);
+        $data = ConfigurationFixture::data();
+        $data['database']['driver'] = 'pgsql';
+        file_put_contents($file, Yaml::dump($data));
+        $connection = new RecordingConnection([], RecordingConnection::denied());
+        $tester = $this->auditTester(
+            static fn (): PDO => $connection,
+            new AuditFinding('T-001', Severity::Info, 'Title', 'Description'),
+        );
+
+        try {
+            $exitCode = $tester->execute(['--config' => $file]);
+        } finally {
+            unlink($file);
+        }
+
+        self::assertSame(ExitCode::NOT_IMPLEMENTED, $exitCode);
+        self::assertSame(
+            'The database connection works. The PostgreSQL lock timeout of the audit could not be set. '
+            . "The server did not answer a metadata query (SQLSTATE 42000).\n"
+            . "The audit was not performed, because it could wait for locked tables without limit.\n",
+            $tester->getDisplay(true),
+        );
+    }
+
     public function testConnectionTestReportsSuccess(): void
     {
         $pdo = $this->createStub(PDO::class);
@@ -167,7 +289,7 @@ final class ApplicationTest extends TestCase
 
         return new CommandTester(new AuditCommand(
             new ConfigurationLoader(),
-            new AuditContextFactory(new ConnectionFactory(['mysql'], $connector)),
+            new AuditContextFactory(new ConnectionFactory(['mysql', 'pgsql'], $connector)),
             $registry,
             new FindingRenderer(),
         ));

@@ -7,6 +7,9 @@
 - CLI application with the `list`, `version`, `connection:test` and `audit` commands.
 - Audit checks DB-001 (connection), DB-002 (engine and version), DB-003 (database size) and DB-004 (largest
   tables), printed to the terminal by the `audit` command.
+- Audit checks DB-005 (table and index sizes), DB-006 (index inventory), DB-007 (database statistics) and DB-008
+  (Moodle schema recognition).
+- A lock timeout of at most 2 seconds for each audit query on PostgreSQL, so that locked tables do not block the audit.
 - ACC-001, a metadata-based inspection of the account's write privileges.
 - Optional TLS settings (`database.tls`) with certificate verification by default.
 - MySQL and PostgreSQL metadata adapters.

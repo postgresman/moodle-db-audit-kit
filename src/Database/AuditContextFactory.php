@@ -18,6 +18,8 @@ final class AuditContextFactory
 
     /**
      * @throws ConnectionException
+     * @throws ConnectionLostException
+     * @throws LockTimeoutException when the audit could block on locked tables
      */
     public function create(Configuration $configuration): AuditContext
     {
@@ -25,14 +27,25 @@ final class AuditContextFactory
         $connection = $this->connectionFactory->create($configuration->database, $configuration->audit->timeout);
         $driver = DatabaseDriver::from($configuration->database->driver);
         $reader = new MetadataReader($connection);
+        $adapter = match ($driver) {
+            DatabaseDriver::MySql => new MySqlAdapter($reader),
+            DatabaseDriver::PostgreSql => new PostgreSqlAdapter($reader),
+        };
+
+        if ($adapter instanceof PostgreSqlAdapter) {
+            try {
+                $adapter->ping();
+            } catch (ConnectionLostException|LockTimeoutException $exception) {
+                throw $exception;
+            } catch (MetadataUnavailableException) {
+                // The connection does not answer, which DB-001 reports.
+            }
+        }
 
         return new AuditContext(
             connection: $connection,
             driver: $driver,
-            adapter: match ($driver) {
-                DatabaseDriver::MySql => new MySqlAdapter($reader),
-                DatabaseDriver::PostgreSql => new PostgreSqlAdapter($reader),
-            },
+            adapter: $adapter,
             configuration: $configuration,
             tablePrefix: $configuration->database->prefix,
         );

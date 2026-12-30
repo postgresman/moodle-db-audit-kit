@@ -35,7 +35,20 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO moodle_audit;
 `SELECT` also gives access to Moodle's personal data, so protect this account like any other sensitive
 credential. The current checks never read the content of Moodle tables. MySQL, however, only shows metadata of
 tables on which the account has a privilege, so `SELECT` is what makes them visible. On PostgreSQL the current checks
-only need `CONNECT`; the other grants above are not needed yet.
+need `CONNECT`, and `USAGE` on the Moodle schema for DB-008; the other grants above are not needed yet.
+
+No check needs more than that: no access to the `mysql` or `performance_schema` databases, no `PROCESS` privilege, and
+no additional PostgreSQL role. Metadata that the account cannot read is reported as `unknown`, never as "no problems
+found":
+
+- If the server refuses a query, the finding is `unknown` and contains only the SQLSTATE code.
+- If MySQL hides all tables, DB-003 to DB-007 are `unknown`. If it hides only some, they are missing from the results
+  without notice, because MySQL does not say that it hides them.
+- DB-008 shows a table as `not visible` when it may exist but the account cannot see or use it.
+
+**Review reports before sharing them.** Index expressions and conditions (DB-006) can contain literal values that are
+sensitive or personal, for example `WHERE email = 'jane@example.com'`. They are shown unchanged. The output contains a
+warning when there are any.
 
 ## What the privilege inspection verifies
 

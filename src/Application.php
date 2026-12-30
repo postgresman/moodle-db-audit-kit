@@ -7,8 +7,12 @@ namespace MoodleDbAuditKit;
 use MoodleDbAuditKit\Check\AccountPrivilegesCheck;
 use MoodleDbAuditKit\Check\ConnectionCheck;
 use MoodleDbAuditKit\Check\DatabaseSizeCheck;
+use MoodleDbAuditKit\Check\DatabaseStatisticsCheck;
+use MoodleDbAuditKit\Check\IndexInventoryCheck;
 use MoodleDbAuditKit\Check\LargestTablesCheck;
+use MoodleDbAuditKit\Check\SchemaRecognitionCheck;
 use MoodleDbAuditKit\Check\ServerVersionCheck;
+use MoodleDbAuditKit\Check\TableStorageCheck;
 use MoodleDbAuditKit\Command\AuditCommand;
 use MoodleDbAuditKit\Command\ConnectionTestCommand;
 use MoodleDbAuditKit\Command\FindingRenderer;
@@ -32,23 +36,35 @@ final class Application
         $configurationLoader = new ConfigurationLoader();
         $connectionFactory = new ConnectionFactory();
 
-        $checks = new CheckRegistry();
-        $checks->register(new ConnectionCheck());
-        $checks->register(new ServerVersionCheck());
-        $checks->register(new DatabaseSizeCheck());
-        $checks->register(new LargestTablesCheck());
-        $checks->register(new AccountPrivilegesCheck());
-
         $console = new ConsoleApplication(self::NAME, self::VERSION);
         $console->addCommand(new VersionCommand(self::NAME, self::VERSION));
         $console->addCommand(new ConnectionTestCommand($configurationLoader, $connectionFactory));
         $console->addCommand(new AuditCommand(
             $configurationLoader,
             new AuditContextFactory($connectionFactory),
-            $checks,
+            self::checks(),
             new FindingRenderer(),
         ));
 
         return $console;
+    }
+
+    /**
+     * The checks of the audit command, in the order in which they run.
+     */
+    public static function checks(): CheckRegistry
+    {
+        $checks = new CheckRegistry();
+        $checks->register(new ConnectionCheck());
+        $checks->register(new ServerVersionCheck());
+        $checks->register(new DatabaseSizeCheck());
+        $checks->register(new LargestTablesCheck());
+        $checks->register(new TableStorageCheck());
+        $checks->register(new IndexInventoryCheck());
+        $checks->register(new DatabaseStatisticsCheck());
+        $checks->register(new SchemaRecognitionCheck());
+        $checks->register(new AccountPrivilegesCheck());
+
+        return $checks;
     }
 }

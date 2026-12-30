@@ -95,8 +95,9 @@ final class FindingRenderer
             $value === null => 'unknown',
             is_bool($value) => $value ? 'yes' : 'no',
             is_int($value) && str_ends_with($name, '_bytes') => $this->formatBytes($value),
-            is_int($value) && $name === 'estimated_rows' => '~' . number_format($value),
+            is_int($value) && str_starts_with($name, 'estimated_') => '~' . number_format($value),
             is_scalar($value) => $this->escape((string) $value),
+            is_array($value) => $this->escape(implode(', ', array_filter($value, is_string(...)))),
             default => '(not displayable)',
         };
     }
@@ -116,10 +117,17 @@ final class FindingRenderer
     }
 
     /**
-     * Names come from the server: neutralize console markup and terminal control characters.
+     * Text comes from the server: neutralize console markup, terminal control characters and invalid
+     * encoding. Line breaks and tabs inside quoted text stay recognizable.
      */
     private function escape(string $text): string
     {
-        return OutputFormatter::escape(preg_replace('/[\x00-\x1F\x7F]/', '?', $text) ?? '');
+        if (preg_match('//u', $text) !== 1) {
+            $text = preg_replace('/[\x80-\xFF]/', '?', $text) ?? '';
+        }
+
+        $text = strtr($text, ["\n" => '\n', "\r" => '\r', "\t" => '\t']);
+
+        return OutputFormatter::escape(preg_replace('/[\x00-\x1F\x7F]|\xC2[\x80-\x9F]/', '?', $text) ?? '');
     }
 }
