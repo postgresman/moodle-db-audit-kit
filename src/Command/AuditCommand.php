@@ -4,24 +4,81 @@ declare(strict_types=1);
 
 namespace MoodleDbAuditKit\Command;
 
+use MoodleDbAuditKit\Check\ConnectionCheck;
+use MoodleDbAuditKit\Configuration\ConfigurationLoader;
+use MoodleDbAuditKit\Database\AuditContextFactory;
+use MoodleDbAuditKit\Database\ConnectionException;
 use MoodleDbAuditKit\DTO\Configuration;
+use MoodleDbAuditKit\DTO\Severity;
+use MoodleDbAuditKit\Support\CheckRegistry;
 use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Output\OutputInterface;
 
-#[AsCommand(name: 'audit', description: 'Run the database audit (not implemented yet)')]
+#[AsCommand(name: 'audit', description: 'Run the implemented database checks')]
 final class AuditCommand extends ConfiguredCommand
 {
-    /**
-     * Returns a non-zero code on purpose, so that scripts cannot mistake this
-     * for an audit that ran and found nothing.
-     */
+    public function __construct(
+        ConfigurationLoader $configurationLoader,
+        private readonly AuditContextFactory $contextFactory,
+        private readonly CheckRegistry $checks,
+        private readonly FindingRenderer $renderer,
+    ) {
+        parent::__construct($configurationLoader);
+    }
+
     protected function executeWithConfiguration(Configuration $configuration, OutputInterface $output): int
     {
-        $this->writeError(
-            $output,
-            'Audit checks are not implemented yet. The configuration is valid, but no audit was performed.',
-        );
+        try {
+            $context = $this->contextFactory->create($configuration);
+        } catch (ConnectionException) {
+            $this->renderer->render(ConnectionCheck::connectionFailed($configuration->database->driver), $output);
+            $this->writeError($output, 'The audit was not performed.');
 
-        return ExitCode::NOT_IMPLEMENTED;
+            return ExitCode::CONNECTION_FAILED;
+        }
+
+        $executed = [];
+        $severities = [];
+
+        foreach ($this->checks->all() as $check) {
+            if (!$check->supports($context)) {
+                continue;
+            }
+
+            $executed[] = $check->getName();
+
+            foreach ($check->run($context) as $finding) {
+                $this->renderer->render($finding, $output);
+                $severities[] = $finding->severity->value;
+
+                if ($finding->code === ConnectionCheck::CODE && $finding->severity === Severity::Critical) {
+                    $this->writeError($output, 'The audit was not completed.');
+
+                    return ExitCode::CONNECTION_FAILED;
+                }
+            }
+        }
+
+        if ($executed === []) {
+            $this->writeError($output, 'No checks are available for this database. No audit was performed.');
+
+            return ExitCode::NOT_IMPLEMENTED;
+        }
+
+        $summary = [];
+
+        foreach (array_count_values($severities) as $severity => $count) {
+            $summary[] = "$count $severity";
+        }
+
+        $output->writeln('Findings: ' . implode(', ', $summary) . '.');
+        $output->writeln(sprintf(
+            'Only these checks are implemented and were run: %s. This is not a complete audit.',
+            implode(', ', $executed),
+        ));
+        $output->writeln('Report files are not implemented yet: the "report" settings were not used.');
+
+        return Command::SUCCESS;
     }
 }

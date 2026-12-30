@@ -9,11 +9,17 @@ database:
   username: moodle_audit            # use a dedicated read-only account
   password_env: MOODLE_DB_PASSWORD  # name of the variable, not the password
   prefix: mdl_
+  # Optional TLS settings, see docs/security.md. Without this section MySQL connections are not encrypted.
+  # tls:
+  #   mode: verify-full             # verify-full (default), verify-ca (pgsql only) or require (server not verified)
+  #   ca: /path/to/ca.pem           # required, except with mode: require
+  #   cert: /path/to/client.pem     # optional client certificate, together with key
+  #   key: /path/to/client.key
 
 audit:
   profile: free
   timeout: 5                        # seconds, 1-300
-  top_tables: 20                    # 1-1000
+  top_tables: 20                    # number of tables listed by DB-004, 1-1000
 
 report:
   format: html

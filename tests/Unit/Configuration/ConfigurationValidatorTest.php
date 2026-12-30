@@ -7,6 +7,8 @@ namespace MoodleDbAuditKit\Tests\Unit\Configuration;
 use MoodleDbAuditKit\Configuration\ConfigurationException;
 use MoodleDbAuditKit\Configuration\ConfigurationValidator;
 use MoodleDbAuditKit\DTO\Configuration;
+use MoodleDbAuditKit\DTO\TlsConfiguration;
+use MoodleDbAuditKit\DTO\TlsMode;
 use MoodleDbAuditKit\Tests\Fixtures\ConfigurationFixture;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -103,6 +105,91 @@ final class ConfigurationValidatorTest extends TestCase
         $data['database']['prefix'] = $prefix;
 
         self::assertSame($prefix, $this->validate($data)->database->prefix);
+    }
+
+    public function testTlsIsOptional(): void
+    {
+        self::assertNull($this->validate(ConfigurationFixture::data())->database->tls);
+    }
+
+    /**
+     * @return iterable<string, array{string, array<string, string>, TlsConfiguration}>
+     */
+    public static function validTls(): iterable
+    {
+        $file = self::readableFile();
+
+        yield 'verification is the default' => [
+            'mysql',
+            ['ca' => $file],
+            new TlsConfiguration(TlsMode::VerifyFull, $file),
+        ];
+        yield 'client certificate' => [
+            'pgsql',
+            ['mode' => 'verify-full', 'ca' => $file, 'cert' => $file, 'key' => $file],
+            new TlsConfiguration(TlsMode::VerifyFull, $file, $file, $file),
+        ];
+        yield 'verify-ca' => [
+            'pgsql',
+            ['mode' => 'verify-ca', 'ca' => $file],
+            new TlsConfiguration(TlsMode::VerifyCa, $file),
+        ];
+        yield 'require' => ['mysql', ['mode' => 'require'], new TlsConfiguration(TlsMode::Require)];
+    }
+
+    /**
+     * @param array<string, string> $tls
+     */
+    #[DataProvider('validTls')]
+    public function testAcceptsValidTls(string $driver, array $tls, TlsConfiguration $expected): void
+    {
+        $data = ConfigurationFixture::data();
+        $data['database']['driver'] = $driver;
+        $data['database']['tls'] = $tls;
+
+        self::assertEquals($expected, $this->validate($data)->database->tls);
+    }
+
+    /**
+     * @return iterable<string, array{mixed, string}>
+     */
+    public static function invalidTls(): iterable
+    {
+        $file = self::readableFile();
+
+        yield 'null' => [null, '"database.tls" must contain'];
+        yield 'empty' => [[], '"database.tls" must contain'];
+        yield 'boolean' => [true, '"database.tls" must contain'];
+        yield 'unknown key' => [['ca' => $file, 'verify' => false], 'contains an unknown key'];
+        yield 'unknown mode' => [['mode' => 'prefer', 'ca' => $file], '"database.tls.mode" is not supported'];
+        yield 'mode of wrong type' => [['mode' => false, 'ca' => $file], '"database.tls.mode" must be a string'];
+        yield 'verify-ca with mysql' => [['mode' => 'verify-ca', 'ca' => $file], 'cannot be verify-ca'];
+        yield 'default mode without ca' => [['cert' => $file, 'key' => $file], '"database.tls.ca" is required'];
+        yield 'ca without effect' => [['mode' => 'require', 'ca' => $file], 'has no effect'];
+        yield 'cert without key' => [['ca' => $file, 'cert' => $file], 'must be set together'];
+        yield 'key without cert' => [['ca' => $file, 'key' => $file], 'must be set together'];
+        yield 'missing file' => [['ca' => '/secret-dir/ca.pem'], 'does not point to a readable file'];
+        yield 'directory' => [['ca' => '/'], 'does not point to a readable file'];
+        yield 'injection' => [['ca' => '/secret-dir/ca.pem;sslmode=disable'], 'must be a file path without'];
+        yield 'null path' => [['ca' => null], '"database.tls.ca" is required'];
+    }
+
+    #[DataProvider('invalidTls')]
+    public function testRejectsInvalidTlsWithoutRevealingPaths(mixed $tls, string $expected): void
+    {
+        $data = ConfigurationFixture::data();
+        $data['database']['tls'] = $tls;
+
+        $error = $this->errorFor($data);
+
+        self::assertStringContainsString($expected, $error);
+        self::assertSame(1, substr_count($error, "\n  - "), 'Exactly one problem should be reported.');
+        self::assertStringNotContainsString('secret-dir', $error);
+    }
+
+    private static function readableFile(): string
+    {
+        return (string) realpath(__DIR__ . '/../../../composer.json');
     }
 
     public function testReportsAllProblemsTogether(): void

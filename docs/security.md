@@ -8,6 +8,7 @@ mechanism:
 - PDO has no portable read-only mode. A connection can do whatever its account is allowed to do.
 - A bug, a compromised dependency or a modified copy of the application could send any statement.
 - `connection:test` confirms that a connection works. It does **not** check the account's privileges.
+- `audit` inspects the privileges (ACC-001), but cannot prove that an account is read-only. See below.
 
 Only the privileges of the database account can guarantee that nothing is modified. Always use a dedicated
 account with read-only privileges, never the account Moodle itself uses.
@@ -32,9 +33,55 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO moodle_audit;
 ```
 
 `SELECT` also gives access to Moodle's personal data, so protect this account like any other sensitive
-credential. The exact minimum privileges will be documented together with the audit checks.
+credential. The current checks never read the content of Moodle tables. MySQL, however, only shows metadata of
+tables on which the account has a privilege, so `SELECT` is what makes them visible. On PostgreSQL the current checks
+only need `CONNECT`; the other grants above are not needed yet.
 
-Where possible, run the tool on a trusted network or through a tunnel. The configuration has no TLS options yet.
+## What the privilege inspection verifies
+
+ACC-001 reads privilege metadata. It never tries to write, not even in a transaction that is rolled back.
+
+| Result    | Meaning                                                                            |
+|-----------|------------------------------------------------------------------------------------|
+| `warning` | The metadata shows at least one privilege that allows changes                      |
+| `unknown` | None was found, but something could not be inspected or interpreted                |
+| `info`    | None was found in the inspected metadata. This is **not** a guarantee              |
+
+It never returns `pass`.
+
+**MySQL.** The output of `SHOW GRANTS` for the current account is inspected, at global, schema, table and column
+level. The result is `unknown` when the account has roles, partial revokes that limit global write privileges, or
+privileges whose effect depends on their use (such as `EXECUTE`, `FILE`, `SUPER`, `GRANT OPTION` or dynamic
+privileges), unless a definite write privilege is found as well.
+
+**PostgreSQL.** Role attributes and effective privileges, including inherited and `PUBLIC` ones, are inspected in the
+current database: tables, views, columns, sequences, schemas, ownership and the predefined write roles. The result is
+`unknown` when the account belongs to roles it does not inherit from, or can execute `SECURITY DEFINER` functions.
+
+**Not inspected:** views and routines that run with another account's privileges, other PostgreSQL databases on the
+same server, and temporary tables and large objects, which PostgreSQL lets most accounts create by default.
+
+**Read-only flags are not privileges.** Values such as `read_only` in MySQL or `transaction_read_only` in PostgreSQL
+are listed as evidence, but never change the result. They describe the current server or session, can often be changed,
+and say nothing about what the account may do otherwise.
+
+## TLS
+
+Without a `database.tls` section the drivers keep their default behavior: MySQL connections are **not encrypted**, and
+PostgreSQL uses TLS when the server offers it, but does not verify the server. Configure TLS whenever the connection
+leaves the machine or a trusted network.
+
+- The default mode is `verify-full`, which checks the certificate chain and the host name. It needs a CA file.
+  For a publicly trusted certificate, use the CA bundle of the operating system.
+- `require` encrypts but does not verify the server, so it does not protect against an active attacker. It must be
+  chosen explicitly.
+- There is no fallback. When TLS is configured and cannot be established as requested, the connection fails.
+  For MySQL, the tool also asks the server whether the session is really encrypted, because the PHP driver does not
+  guarantee it.
+- `verify-ca` is not available for MySQL, because the PHP driver cannot verify the chain without the host name. The
+  certificates that MySQL generates automatically do not contain the host name and fail with `verify-full`.
+- PostgreSQL refuses a client key that other users can read. Use `chmod 600`.
+- Errors do not contain the certificate and key paths.
 
 ## Credentials and environment variables
 

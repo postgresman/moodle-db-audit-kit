@@ -5,8 +5,11 @@ plugin and does not need a Moodle installation.
 
 ## Status
 
-**Early development (Milestone 1). Audit checks are not implemented yet.** The application can load and validate
-its configuration and test the database connection. The `audit` command performs no audit and generates no report.
+**Early development (Milestone 2).** The checks listed below are implemented and print their findings to the
+terminal. This is not a complete audit. Report files are not generated yet: the `report` settings are validated but
+not used.
+
+The tool provides evidence and recommendations from database metadata. It cannot find every performance problem.
 
 ## Requirements
 
@@ -21,7 +24,7 @@ Supported databases:
 | MySQL      | 8.0+     | `mysql`  |
 | PostgreSQL | 15+      | `pgsql`  |
 
-The server version is not checked yet.
+See [docs/databases.md](docs/databases.md) for what each engine reports.
 
 ## Installation
 
@@ -44,7 +47,7 @@ password, so that it does not end up in the shell history:
 read -rs MOODLE_DB_PASSWORD && export MOODLE_DB_PASSWORD
 ```
 
-All keys are required:
+All keys are required, except `database.tls`:
 
 | Key                     | Description                                                                       |
 |-------------------------|-----------------------------------------------------------------------------------|
@@ -55,11 +58,33 @@ All keys are required:
 | `database.username`     | Database account, preferably a dedicated read-only one                            |
 | `database.password_env` | Name of the variable holding the password: uppercase letters, digits, `_`         |
 | `database.prefix`       | Moodle table prefix: lowercase letters, digits, `_`; at most 32 characters. Use `''` for none |
+| `database.tls`          | Optional, see [TLS](#tls)                                                         |
 | `audit.profile`         | `free`                                                                            |
 | `audit.timeout`         | Seconds, 1-300. Currently used as the connection timeout                          |
-| `audit.top_tables`      | 1-1000. Not used yet                                                              |
+| `audit.top_tables`      | Number of tables listed by DB-004, 1-1000                                         |
 | `report.format`         | `html`. Not used yet                                                              |
 | `report.output`         | Report path. Not used yet                                                         |
+
+### TLS
+
+```yaml
+database:
+  # ...
+  tls:
+    mode: verify-full        # default
+    ca: /path/to/ca.pem
+    cert: /path/to/client.pem   # optional client certificate, together with key
+    key: /path/to/client.key
+```
+
+| `mode`        | Encrypted | Certificate chain verified | Host name verified | MySQL | PostgreSQL |
+|---------------|-----------|----------------------------|--------------------|-------|------------|
+| `verify-full` | yes       | yes                        | yes                | yes   | yes        |
+| `verify-ca`   | yes       | yes                        | no                 | no    | yes        |
+| `require`     | yes       | no                         | no                 | yes   | yes        |
+
+`ca` is required, except with `require`, where it is not allowed. Paths must not contain spaces, quotes, backslashes,
+`;` or `=`. See [docs/security.md](docs/security.md#tls) for details.
 
 ## Commands
 
@@ -67,7 +92,7 @@ All keys are required:
 php bin/audit list
 php bin/audit version
 php bin/audit connection:test --config=config/audit.yaml
-php bin/audit audit --config=config/audit.yaml   # validates the configuration only
+php bin/audit audit --config=config/audit.yaml
 ```
 
 | Exit code | Meaning                                                     |
@@ -76,11 +101,28 @@ php bin/audit audit --config=config/audit.yaml   # validates the configuration o
 | 1         | Unexpected error                                            |
 | 2         | Missing or invalid configuration                            |
 | 3         | Database connection failed                                  |
-| 4         | Not implemented yet (always returned by `audit` for a valid configuration) |
+| 4         | No audit was performed, because no checks were available    |
+
+`audit` returns 0 when it ran, **whatever it found**. Read the findings: 0 does not mean that there are no problems.
+
+## Checks
+
+| Code    | Reports                                                                                     |
+|---------|---------------------------------------------------------------------------------------------|
+| DB-001  | Whether the connection is usable                                                            |
+| DB-002  | Database engine and server version, and whether this tool supports them                     |
+| DB-003  | Database size                                                                               |
+| DB-004  | Largest tables, with **estimated** row numbers. `audit.top_tables` sets how many are listed |
+| ACC-001 | Write privileges of the account, as far as metadata shows them                              |
+
+Severities: `critical`, `warning`, `info`, `pass`, and `unknown` when something could not be determined.
+
+The checks only read metadata. They do not count rows or scan Moodle tables.
 
 ## Docker development environment
 
-It provides PHP 8.2, MySQL 8.0 and PostgreSQL 15, with development-only credentials and empty databases.
+It provides PHP 8.2, MySQL 8.0 and PostgreSQL 15 with development-only credentials, a few sample tables, a read-only
+account (`moodle_audit`) and generated TLS certificates.
 
 ```bash
 cp .env.example .env          # on Linux, also set HOST_UID and HOST_GID
@@ -92,6 +134,12 @@ docker compose exec php composer test:integration
 
 From the `php` container, the database hosts are `mysql` (port 3306) and `postgres` (port 5432). From the host, use
 127.0.0.1 with the ports set in `.env` (33306 and 35432 by default).
+
+The CA certificate is `/certs/ca.pem` in the `php` container. The server certificates are only valid for the host
+names `mysql` and `postgres`.
+
+The sample data and the read-only account are created with the database volumes. If your volumes are older than
+Milestone 2, recreate them with `docker compose down -v`, which deletes their content.
 
 ```bash
 docker compose down           # stop

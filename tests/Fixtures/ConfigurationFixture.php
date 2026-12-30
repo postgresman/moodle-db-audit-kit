@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MoodleDbAuditKit\Tests\Fixtures;
 
 use MoodleDbAuditKit\DTO\DatabaseConfiguration;
+use MoodleDbAuditKit\DTO\TlsConfiguration;
 use MoodleDbAuditKit\Support\Secret;
 
 final class ConfigurationFixture
@@ -36,6 +37,7 @@ final class ConfigurationFixture
         string $host = '127.0.0.1',
         int $port = 3306,
         string $database = 'moodle',
+        ?TlsConfiguration $tls = null,
     ): DatabaseConfiguration {
         return new DatabaseConfiguration(
             driver: $driver,
@@ -45,6 +47,7 @@ final class ConfigurationFixture
             username: 'moodle_audit',
             password: new Secret(self::PASSWORD),
             prefix: 'mdl_',
+            tls: $tls,
         );
     }
 }

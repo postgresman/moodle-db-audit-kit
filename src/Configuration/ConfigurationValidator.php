@@ -9,6 +9,8 @@ use MoodleDbAuditKit\DTO\AuditConfiguration;
 use MoodleDbAuditKit\DTO\Configuration;
 use MoodleDbAuditKit\DTO\DatabaseConfiguration;
 use MoodleDbAuditKit\DTO\ReportConfiguration;
+use MoodleDbAuditKit\DTO\TlsConfiguration;
+use MoodleDbAuditKit\DTO\TlsMode;
 use MoodleDbAuditKit\Support\Secret;
 
 /**
@@ -21,10 +23,12 @@ use MoodleDbAuditKit\Support\Secret;
 final class ConfigurationValidator
 {
     private const KEYS = [
-        'database' => ['driver', 'host', 'port', 'database', 'username', 'password_env', 'prefix'],
+        'database' => ['driver', 'host', 'port', 'database', 'username', 'password_env', 'prefix', 'tls'],
         'audit' => ['profile', 'timeout', 'top_tables'],
         'report' => ['format', 'output'],
     ];
+
+    private const TLS_KEYS = ['mode', 'ca', 'cert', 'key'];
 
     /**
      * @param array<array-key, mixed> $data
@@ -82,11 +86,12 @@ final class ConfigurationValidator
                     . 'digits and underscores (32 characters at most)',
                     $errors,
                 ),
+                tls: $this->readTls($database, $errors),
             ),
             new AuditConfiguration(
                 profile: $this->readChoice($audit, 'audit', 'profile', ['free'], $errors),
                 timeout: $this->readInteger($audit, 'audit', 'timeout', 1, 300, $errors),
-                topTables: $this->readInteger($audit, 'audit', 'top_tables', 1, 1000, $errors),
+                topTables: $this->readInteger($audit, 'audit', 'top_tables', 1, AuditConfiguration::MAX_TOP_TABLES, $errors),
             ),
             new ReportConfiguration(
                 format: $this->readChoice($report, 'report', 'format', ['html'], $errors),
@@ -245,6 +250,103 @@ final class ConfigurationValidator
         }
 
         return $value;
+    }
+
+    /**
+     * The section is optional. Leaving it out keeps the driver's default behavior.
+     *
+     * @param array<array-key, mixed>|null $database
+     * @param list<string> $errors
+     */
+    private function readTls(?array $database, array &$errors): ?TlsConfiguration
+    {
+        if ($database === null || !array_key_exists('tls', $database)) {
+            return null;
+        }
+
+        $tls = $database['tls'];
+
+        if (!is_array($tls) || $tls === []) {
+            $errors[] = '"database.tls" must contain at least one of: ' . implode(', ', self::TLS_KEYS)
+                . '. Remove it to connect without TLS settings.';
+
+            return null;
+        }
+
+        if (array_diff(array_keys($tls), self::TLS_KEYS) !== []) {
+            $errors[] = sprintf(
+                'Section "database.tls" contains an unknown key. Allowed keys: %s.',
+                implode(', ', self::TLS_KEYS),
+            );
+        }
+
+        $mode = TlsMode::VerifyFull;
+
+        if (array_key_exists('mode', $tls)) {
+            $modes = array_column(TlsMode::cases(), 'value');
+            $mode = TlsMode::tryFrom($this->readChoice($tls, 'database.tls', 'mode', $modes, $errors));
+
+            if ($mode === null) {
+                return null;
+            }
+        }
+
+        if ($mode === TlsMode::VerifyCa && ($database['driver'] ?? null) === DatabaseDriver::MySql->value) {
+            $errors[] = '"database.tls.mode" cannot be verify-ca with the mysql driver, because the PHP MySQL '
+                . 'driver does not support it. Use verify-full.';
+        }
+
+        $ca = $this->readTlsFile($tls, 'ca', $errors);
+        $cert = $this->readTlsFile($tls, 'cert', $errors);
+        $key = $this->readTlsFile($tls, 'key', $errors);
+
+        if ($mode === TlsMode::Require && array_key_exists('ca', $tls)) {
+            $errors[] = '"database.tls.ca" has no effect when "database.tls.mode" is require, because the server '
+                . 'certificate is not verified. Use verify-full, or remove "ca".';
+        }
+
+        if ($mode !== TlsMode::Require && !array_key_exists('ca', $tls)) {
+            $errors[] = '"database.tls.ca" is required to verify the server certificate.';
+        }
+
+        if (array_key_exists('cert', $tls) !== array_key_exists('key', $tls)) {
+            $errors[] = '"database.tls.cert" and "database.tls.key" must be set together.';
+        }
+
+        return new TlsConfiguration($mode, $ca, $cert, $key);
+    }
+
+    /**
+     * @param array<array-key, mixed> $tls
+     * @param list<string> $errors
+     */
+    private function readTlsFile(array $tls, string $key, array &$errors): ?string
+    {
+        if (!array_key_exists($key, $tls)) {
+            return null;
+        }
+
+        // Paths become part of a PostgreSQL DSN, which has no escaping.
+        $path = $this->readString(
+            $tls,
+            'database.tls',
+            $key,
+            '/\A[^\s\x00-\x1F\x7F;=\'"\\\\]+\z/',
+            'must be a file path without spaces, quotes, backslashes, ";" or "="',
+            $errors,
+        );
+
+        if ($path === '') {
+            return null;
+        }
+
+        if (!is_file($path) || !is_readable($path)) {
+            $errors[] = sprintf('"database.tls.%s" does not point to a readable file.', $key);
+
+            return null;
+        }
+
+        return $path;
     }
 
     /**

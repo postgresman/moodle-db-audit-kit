@@ -12,3 +12,6 @@
 
 # IDE
 /.idea/
+
+# Milestone prompts
+/milestones/

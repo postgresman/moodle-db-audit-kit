@@ -6,10 +6,14 @@ namespace MoodleDbAuditKit\Tests\Unit\Database;
 
 use MoodleDbAuditKit\Database\ConnectionException;
 use MoodleDbAuditKit\Database\ConnectionFactory;
+use MoodleDbAuditKit\DTO\TlsConfiguration;
+use MoodleDbAuditKit\DTO\TlsMode;
 use MoodleDbAuditKit\Tests\Fixtures\ConfigurationFixture;
+use MoodleDbAuditKit\Tests\Fixtures\RecordingConnection;
 use PDO;
 use PDOException;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 
 final class ConnectionFactoryTest extends TestCase
@@ -108,6 +112,108 @@ final class ConnectionFactoryTest extends TestCase
             self::assertStringNotContainsString(ConfigurationFixture::PASSWORD, $exception->getMessage());
             self::assertNull($exception->getPrevious());
         }
+    }
+
+    public function testPostgreSqlTlsBecomesDsnParameters(): void
+    {
+        $dsn = null;
+        $factory = new ConnectionFactory(['pgsql'], function (string $received) use (&$dsn): PDO {
+            $dsn = $received;
+
+            return $this->createStub(PDO::class);
+        });
+
+        $factory->create(ConfigurationFixture::database(
+            driver: 'pgsql',
+            port: 5432,
+            tls: new TlsConfiguration(TlsMode::VerifyFull, '/ca.pem', '/cert.pem', '/key.pem'),
+        ), 5);
+
+        self::assertSame(
+            'pgsql:host=127.0.0.1;port=5432;dbname=moodle;sslmode=verify-full;gssencmode=disable'
+            . ';sslrootcert=/ca.pem;sslcert=/cert.pem;sslkey=/key.pem',
+            $dsn,
+        );
+    }
+
+    /**
+     * @return iterable<string, array{TlsConfiguration, list<mixed>}>
+     */
+    public static function mySqlTls(): iterable
+    {
+        yield 'verify-full' => [new TlsConfiguration(TlsMode::VerifyFull, '/ca.pem'), [true, '/ca.pem']];
+        yield 'client certificate' => [
+            new TlsConfiguration(TlsMode::VerifyFull, '/ca.pem', '/cert.pem', '/key.pem'),
+            [true, '/ca.pem', '/cert.pem', '/key.pem'],
+        ];
+        // Without a second option the driver would silently not use TLS.
+        yield 'require' => [new TlsConfiguration(TlsMode::Require), [false, 'DEFAULT']];
+    }
+
+    /**
+     * @param list<mixed> $expected
+     */
+    #[DataProvider('mySqlTls')]
+    #[RequiresPhpExtension('pdo_mysql')]
+    public function testMySqlTlsBecomesDriverOptions(TlsConfiguration $tls, array $expected): void
+    {
+        $received = [];
+        $connection = new RecordingConnection(['Ssl_cipher' => [['Value' => 'TLS_AES_256_GCM_SHA384']]]);
+        $factory = new ConnectionFactory(
+            ['mysql'],
+            static function (string $dsn, string $user, string $password, array $options) use (
+                $connection,
+                &$received,
+            ): PDO {
+                $received = $options;
+
+                return $connection;
+            },
+        );
+
+        self::assertSame($connection, $factory->create(ConfigurationFixture::database(tls: $tls), 5));
+        self::assertSame($expected, array_slice($received, 4));
+    }
+
+    #[RequiresPhpExtension('pdo_mysql')]
+    public function testRejectsUnencryptedMySqlSessionWhenTlsWasRequested(): void
+    {
+        $connection = new RecordingConnection(['Ssl_cipher' => [['Value' => '']]]);
+        $factory = new ConnectionFactory(['mysql'], static fn (): PDO => $connection);
+
+        $this->expectException(ConnectionException::class);
+        $this->expectExceptionMessage('did not confirm that the connection is encrypted');
+
+        $factory->create(ConfigurationFixture::database(tls: new TlsConfiguration(TlsMode::Require)), 5);
+    }
+
+    #[RequiresPhpExtension('pdo_mysql')]
+    public function testRejectsTlsModesThatMySqlCannotHonor(): void
+    {
+        $this->expectException(ConnectionException::class);
+        $this->expectExceptionMessage('does not support the TLS mode "verify-ca"');
+
+        $this->factoryThatMustNotConnect(['mysql'])->create(
+            ConfigurationFixture::database(tls: new TlsConfiguration(TlsMode::VerifyCa, '/ca.pem')),
+            5,
+        );
+    }
+
+    public function testTlsFailureDoesNotRevealPaths(): void
+    {
+        $factory = new ConnectionFactory(['pgsql'], static fn (): PDO => throw new PDOException(
+            'could not load private key file "/secret-dir/key.pem"',
+        ));
+
+        $this->expectException(ConnectionException::class);
+        $this->expectExceptionMessage('using TLS: could not load private key file "[path hidden]"');
+
+        $factory->create(ConfigurationFixture::database(driver: 'pgsql', tls: new TlsConfiguration(
+            TlsMode::VerifyFull,
+            '/secret-dir/ca.pem',
+            '/secret-dir/cert.pem',
+            '/secret-dir/key.pem',
+        )), 5);
     }
 
     /**

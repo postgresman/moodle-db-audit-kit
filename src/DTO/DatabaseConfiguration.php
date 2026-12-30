@@ -16,6 +16,7 @@ final readonly class DatabaseConfiguration
         public string $username,
         public Secret $password,
         public string $prefix,
+        public ?TlsConfiguration $tls = null,
     ) {
     }
 }

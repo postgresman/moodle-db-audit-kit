@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MoodleDbAuditKit\DTO;
 
+use MoodleDbAuditKit\Contracts\DatabaseAdapterInterface;
 use MoodleDbAuditKit\Database\DatabaseDriver;
 use PDO;
 
@@ -19,6 +20,7 @@ final readonly class AuditContext
     public function __construct(
         public PDO $connection,
         public DatabaseDriver $driver,
+        public DatabaseAdapterInterface $adapter,
         public Configuration $configuration,
         public string $tablePrefix,
         public ?string $databaseVersion = null,

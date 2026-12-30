@@ -2,6 +2,14 @@
 name: moodle-db-audit-kit
 
 services:
+  # Creates throwaway TLS certificates, then exits.
+  certs:
+    build: ./docker/php
+    command: ["/generate.sh"]
+    volumes:
+      - ./docker/certs/generate.sh:/generate.sh:ro
+      - certs:/certs
+
   php:
     build: ./docker/php
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
@@ -9,8 +17,13 @@ services:
     command: ["sleep", "infinity"]
     volumes:
       - .:/app
+      - certs:/certs:ro
     environment:
       MOODLE_DB_PASSWORD: ${DEV_DB_PASSWORD:?Copy .env.example to .env first}
+      AUDIT_TEST_TLS_CA: /certs/ca.pem
+      AUDIT_TEST_TLS_UNRELATED_CA: /certs/other-ca.pem
+      # Read-only account created by docker/*/init.sh, with the same password
+      AUDIT_TEST_READONLY_USERNAME: moodle_audit
       AUDIT_TEST_MYSQL_HOST: mysql
       AUDIT_TEST_MYSQL_PORT: 3306
       AUDIT_TEST_MYSQL_DATABASE: ${DEV_DB_NAME}
@@ -29,6 +42,10 @@ services:
 
   mysql:
     image: mysql:8.0
+    command: ["--ssl-ca=/certs/ca.pem", "--ssl-cert=/certs/mysql.pem", "--ssl-key=/certs/mysql.key"]
+    depends_on:
+      certs:
+        condition: service_completed_successfully
     environment:
       MYSQL_DATABASE: ${DEV_DB_NAME}
       MYSQL_USER: ${DEV_DB_USER}
@@ -38,6 +55,8 @@ services:
       - "127.0.0.1:${DEV_MYSQL_HOST_PORT}:3306"
     volumes:
       - mysql-data:/var/lib/mysql
+      - certs:/certs:ro
+      - ./docker/mysql/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
     healthcheck:
       # TCP, because the temporary server used during initialization is socket-only.
       test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysqladmin ping -h 127.0.0.1 -u $$MYSQL_USER --silent"]
@@ -47,6 +66,10 @@ services:
 
   postgres:
     image: postgres:15-alpine
+    command: ["postgres", "-c", "ssl=on", "-c", "ssl_cert_file=/certs/postgres.pem", "-c", "ssl_key_file=/certs/postgres.key"]
+    depends_on:
+      certs:
+        condition: service_completed_successfully
     environment:
       POSTGRES_DB: ${DEV_DB_NAME}
       POSTGRES_USER: ${DEV_DB_USER}
@@ -55,6 +78,8 @@ services:
       - "127.0.0.1:${DEV_PGSQL_HOST_PORT}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - certs:/certs:ro
+      - ./docker/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
@@ -62,5 +87,6 @@ services:
       retries: 30
 
 volumes:
+  certs:
   mysql-data:
   postgres-data:

@@ -12,5 +12,6 @@ final class ExitCode
 {
     public const INVALID_CONFIGURATION = 2;
     public const CONNECTION_FAILED = 3;
+    /** The requested functionality is not implemented or could not be carried out. */
     public const NOT_IMPLEMENTED = 4;
 }

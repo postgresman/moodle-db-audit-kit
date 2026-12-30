@@ -6,6 +6,8 @@ namespace MoodleDbAuditKit\DTO;
 
 final readonly class AuditConfiguration
 {
+    public const MAX_TOP_TABLES = 1000;
+
     /**
      * @param int $timeout seconds
      */
