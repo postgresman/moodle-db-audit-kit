@@ -160,6 +160,26 @@ final class MySqlAdapterTest extends TestCase
             ['GRANT SELECT (`id`), UPDATE (`a`, `b`) ON `moodle`.`t` TO `u`@`%`'],
             ['UPDATE (schema or object)'],
         ];
+        yield 'revoke of a read privilege' => [
+            ['GRANT SELECT, INSERT ON *.* TO `u`@`%`', 'REVOKE SELECT ON `mysql`.* FROM `u`@`%`'],
+            ['INSERT (global)'],
+        ];
+        yield 'revoke of another write privilege' => [
+            ['GRANT INSERT, UPDATE ON *.* TO `u`@`%`', 'REVOKE UPDATE ON `moodle`.* FROM `u`@`%`'],
+            ['INSERT (global)'],
+        ];
+        yield 'revoke of a schema that also has its own grant' => [
+            [
+                'GRANT INSERT ON *.* TO `u`@`%`',
+                'GRANT INSERT ON `other`.* TO `u`@`%`',
+                'REVOKE INSERT ON `moodle`.* FROM `u`@`%`',
+            ],
+            ['INSERT (schema or object)'],
+        ];
+        yield 'active nested role' => [
+            ['GRANT SELECT, DELETE ON `moodle`.* TO `u`@`%`', 'GRANT `outer`@`%` TO `u`@`%`'],
+            ['DELETE (schema or object)'],
+        ];
         yield 'ANSI quotes' => [['GRANT DELETE ON "moodle".* TO "u"@"%"'], ['DELETE (schema or object)']];
     }
 
@@ -193,6 +213,10 @@ final class MySqlAdapterTest extends TestCase
         yield 'grant option' => [['GRANT SELECT ON `m`.* TO `u`@`%` WITH GRANT OPTION'], 'GRANT OPTION'];
         yield 'partial revoke' => [
             ['GRANT SELECT, INSERT ON *.* TO `u`@`%`', 'REVOKE INSERT ON `moodle`.* FROM `u`@`%`'],
+            'Partial revokes limit these global privileges, so their effect is not determined: INSERT.',
+        ];
+        yield 'unreadable revoke' => [
+            ['GRANT INSERT ON *.* TO `u`@`%`', 'REVOKE something else'],
             'Partial revokes',
         ];
     }
@@ -208,6 +232,35 @@ final class MySqlAdapterTest extends TestCase
         self::assertSame([], $access->writePrivileges);
         self::assertCount(1, $access->uncertainties);
         self::assertStringContainsString($reason, $access->uncertainties[0]);
+    }
+
+    /**
+     * @return iterable<string, array{list<array<string, mixed>>|\PDOException}>
+     */
+    public static function missingFlags(): iterable
+    {
+        yield 'error' => [RecordingConnection::denied()];
+        yield 'no row' => [[]];
+        yield 'null' => [[['server_read_only' => null]]];
+    }
+
+    /**
+     * @param list<array<string, mixed>>|\PDOException $flags
+     */
+    #[DataProvider('missingFlags')]
+    public function testMissingFlagsAreUnknownAndDoNotDiscardPrivileges(array|\PDOException $flags): void
+    {
+        $access = $this->adapter([
+            'SHOW GRANTS' => [['Grants' => 'GRANT INSERT ON `moodle`.* TO `u`@`%`']],
+            '@@global.read_only' => $flags,
+        ])->inspectAccess();
+
+        self::assertSame(['INSERT (schema or object)'], $access->writePrivileges);
+        self::assertSame([
+            'server_read_only' => null,
+            'server_super_read_only' => null,
+            'session_transaction_read_only' => null,
+        ], $access->readOnlyFlags);
     }
 
     /**

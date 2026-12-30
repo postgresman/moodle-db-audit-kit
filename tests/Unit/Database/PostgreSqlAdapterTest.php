@@ -102,6 +102,10 @@ final class PostgreSqlAdapterTest extends TestCase
         yield 'superuser' => ['superuser', 'SUPERUSER'];
         yield 'insert' => ['can_insert', 'INSERT on at least one table'];
         yield 'owner' => ['owns_relation', 'ownership of at least one table or view'];
+        yield 'trigger' => ['can_create_trigger', 'TRIGGER on at least one table'];
+        yield 'schema owner' => ['owns_schema', 'ownership of at least one schema'];
+        yield 'database owner' => ['owns_database', 'ownership of the database'];
+        yield 'function owner' => ['owns_function', 'ownership of at least one function or procedure'];
         yield 'sequence' => ['can_advance_sequence', 'USAGE or UPDATE on at least one sequence'];
         yield 'schema' => ['can_create_in_schema', 'CREATE on at least one schema'];
         yield 'predefined role' => [
@@ -123,6 +127,8 @@ final class PostgreSqlAdapterTest extends TestCase
     {
         yield 'uninherited role' => ['has_uninherited_roles', 'does not inherit'];
         yield 'switched role' => ['role_switched', 'different role'];
+        yield 'grant in unusable schema' => ['has_unusable_write_grants', 'schemas it cannot currently use'];
+        yield 'references' => ['can_reference', 'REFERENCES'];
         yield 'definer function' => ['has_definer_functions', 'SECURITY DEFINER'];
     }
 
@@ -136,32 +142,71 @@ final class PostgreSqlAdapterTest extends TestCase
         self::assertStringContainsString($reason, $access->uncertainties[0]);
     }
 
+    public function testIncompleteRoleInformationIsInconclusive(): void
+    {
+        $access = $this->inspect(['superuser' => null]);
+
+        self::assertSame([], $access->writePrivileges);
+        self::assertSame(['The server returned incomplete information about the account.'], $access->uncertainties);
+    }
+
+    public function testMissingRoleIsUnavailable(): void
+    {
+        $this->expectException(MetadataUnavailableException::class);
+
+        $this->adapter(['rolsuper' => []])->inspectAccess();
+    }
+
+    public function testMissingFlagsAreUnknownAndDoNotDiscardPrivileges(): void
+    {
+        $access = $this->inspect(['can_insert' => true], RecordingConnection::denied());
+
+        self::assertSame(['INSERT on at least one table'], $access->writePrivileges);
+        self::assertSame([
+            'session_default_transaction_read_only' => null,
+            'session_transaction_read_only' => null,
+            'server_in_recovery' => null,
+        ], $access->readOnlyFlags);
+    }
+
     /**
-     * @param array<string, bool> $values columns that differ from "no privilege"
+     * @param array<string, bool|null> $values columns that differ from "no privilege"
      */
-    private function inspect(array $values): AccessInspection
+    private function inspect(array $values, ?\PDOException $flagsError = null): AccessInspection
     {
         // bool_or() returns NULL when there are no objects.
-        $row = static fn (string ...$columns): array => [array_merge(
-            array_fill_keys($columns, null),
+        $row = static fn (?bool $default, string ...$columns): array => [array_merge(
+            array_fill_keys($columns, $default),
             array_intersect_key($values, array_flip($columns)),
         )];
 
         return $this->adapter([
             'rolsuper' => $row(
+                false,
                 'superuser',
                 'create_role',
                 'create_database',
                 'create_schema',
+                'owns_database',
                 'role_switched',
                 'has_uninherited_roles',
                 'has_predefined_write_role',
             ),
-            'can_insert' => $row('can_insert', 'can_update', 'can_delete', 'can_truncate', 'owns_relation'),
-            'can_advance_sequence' => $row('can_advance_sequence'),
-            'can_create_in_schema' => $row('can_create_in_schema'),
-            'has_definer_functions' => $row('has_definer_functions'),
-            'pg_is_in_recovery' => [['server_in_recovery' => true]],
+            'can_insert' => $row(
+                null,
+                'can_insert',
+                'can_update',
+                'can_delete',
+                'can_truncate',
+                'can_create_trigger',
+                'can_reference',
+                'has_unusable_write_grants',
+                'owns_relation',
+            ),
+            'can_advance_sequence' => $row(null, 'can_advance_sequence'),
+            'can_create_in_schema' => $row(null, 'can_create_in_schema', 'owns_schema'),
+            'has_definer_functions' => $row(false, 'has_definer_functions', 'owns_function'),
+            'pg_is_in_recovery' => $flagsError ?? [['server_in_recovery' => true]],
         ])->inspectAccess();
     }
 

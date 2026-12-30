@@ -156,6 +156,29 @@ abstract class ConnectionTestCase extends TestCase
         $this->connectWithTls(new TlsConfiguration(TlsMode::VerifyFull, $ca), $address);
     }
 
+    public function testTlsSendsTheClientCertificate(): void
+    {
+        $ca = $this->globalEnvironment('AUDIT_TEST_TLS_CA');
+        $directory = $this->globalEnvironment('AUDIT_TEST_TLS_CLIENT_DIR');
+
+        self::assertTrue($this->isEncrypted($this->connectWithTls(new TlsConfiguration(
+            TlsMode::VerifyFull,
+            $ca,
+            "$directory/client.pem",
+            "$directory/client.key",
+        ))));
+
+        // The servers only refuse this one if it is really sent and checked.
+        $this->expectException(ConnectionException::class);
+
+        $this->connectWithTls(new TlsConfiguration(
+            TlsMode::VerifyFull,
+            $ca,
+            "$directory/untrusted-client.pem",
+            "$directory/untrusted-client.key",
+        ));
+    }
+
     abstract protected function isEncrypted(PDO $connection): bool;
 
     protected function connectWithTls(TlsConfiguration $tls, ?string $host = null): PDO

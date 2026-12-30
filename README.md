@@ -60,7 +60,7 @@ All keys are required, except `database.tls`:
 | `database.prefix`       | Moodle table prefix: lowercase letters, digits, `_`; at most 32 characters. Use `''` for none |
 | `database.tls`          | Optional, see [TLS](#tls)                                                         |
 | `audit.profile`         | `free`                                                                            |
-| `audit.timeout`         | Seconds, 1-300. Currently used as the connection timeout                          |
+| `audit.timeout`         | Seconds, 1-300. Limits connecting only, **not** the duration of queries            |
 | `audit.top_tables`      | Number of tables listed by DB-004, 1-1000                                         |
 | `report.format`         | `html`. Not used yet                                                              |
 | `report.output`         | Report path. Not used yet                                                         |
@@ -113,9 +113,11 @@ php bin/audit audit --config=config/audit.yaml
 | DB-002  | Database engine and server version, and whether this tool supports them                     |
 | DB-003  | Database size                                                                               |
 | DB-004  | Largest tables, with **estimated** row numbers. `audit.top_tables` sets how many are listed |
-| ACC-001 | Write privileges of the account, as far as metadata shows them                              |
+| ACC-001 | Write privileges of the account. Conservative: finding none is not proof of read-only access |
 
 Severities: `critical`, `warning`, `info`, `pass`, and `unknown` when something could not be determined.
+For ACC-001, `warning` means that write privileges were found, `unknown` that the inspection was inconclusive, and
+`info` that none were found. See [docs/security.md](docs/security.md#what-the-privilege-inspection-verifies).
 
 The checks only read metadata. They do not count rows or scan Moodle tables.
 
@@ -135,7 +137,8 @@ docker compose exec php composer test:integration
 From the `php` container, the database hosts are `mysql` (port 3306) and `postgres` (port 5432). From the host, use
 127.0.0.1 with the ports set in `.env` (33306 and 35432 by default).
 
-The CA certificate is `/certs/ca.pem` in the `php` container. The server certificates are only valid for the host
+The CA certificate is `/certs/ca.pem` in the `php` container, and a client certificate is `/certs/client.pem` with
+`/certs/client.key`. The server certificates are only valid for the host
 names `mysql` and `postgres`.
 
 The sample data and the read-only account are created with the database volumes. If your volumes are older than

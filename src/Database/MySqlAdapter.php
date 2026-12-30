@@ -134,7 +134,7 @@ final class MySqlAdapter implements DatabaseAdapterInterface
         $scoped = [];
         $unclassified = [];
         $uncertainties = [];
-        $hasPartialRevokes = false;
+        $revoked = [];
         $grants = $this->reader->rows(self::GRANTS_SQL);
 
         if ($grants === []) {
@@ -145,7 +145,11 @@ final class MySqlAdapter implements DatabaseAdapterInterface
             $grant = $this->simplifyGrant(MetadataReader::toString(array_values($row)[0] ?? null));
 
             if (str_starts_with($grant, 'REVOKE ')) {
-                $hasPartialRevokes = true;
+                if (preg_match('/\AREVOKE (?<privileges>.+?) ON .+ FROM /', $grant, $match) === 1) {
+                    array_push($revoked, ...array_map(trim(...), explode(',', $match['privileges'])));
+                } else {
+                    $revoked = self::WRITE_PRIVILEGES;
+                }
 
                 continue;
             }
@@ -166,7 +170,7 @@ final class MySqlAdapter implements DatabaseAdapterInterface
             foreach ($privileges as $privilege) {
                 if (in_array($privilege, self::WRITE_PRIVILEGES, true)) {
                     if ($match['object'] === '*.*') {
-                        $global[] = $privilege . ' (global)';
+                        $global[] = $privilege;
                     } else {
                         $scoped[] = $privilege . ' (schema or object)';
                     }
@@ -176,9 +180,13 @@ final class MySqlAdapter implements DatabaseAdapterInterface
             }
         }
 
-        if ($hasPartialRevokes) {
-            $uncertainties[] = 'Partial revokes restrict the global privileges, so their effect is not determined.';
-            $global = [];
+        // A partial revoke only limits the privileges it names, and only in some schemas.
+        $limited = array_values(array_unique(array_intersect($global, $revoked)));
+        $global = array_diff($global, $limited);
+
+        if ($limited !== []) {
+            $uncertainties[] = 'Partial revokes limit these global privileges, so their effect is not determined: '
+                . implode(', ', $limited) . '.';
         }
 
         if ($unclassified !== []) {
@@ -187,9 +195,16 @@ final class MySqlAdapter implements DatabaseAdapterInterface
         }
 
         return new AccessInspection(
-            array_values(array_unique([...$global, ...$scoped])),
+            array_values(array_unique([
+                ...array_map(static fn (string $privilege): string => $privilege . ' (global)', $global),
+                ...$scoped,
+            ])),
             array_values(array_unique($uncertainties)),
-            array_map(MetadataReader::toBool(...), $this->flags()),
+            $this->reader->optionalFlags(self::FLAGS_SQL, [
+                'server_read_only',
+                'server_super_read_only',
+                'session_transaction_read_only',
+            ]),
             ['views and routines that run with the privileges of another account'],
         );
     }
@@ -202,19 +217,5 @@ final class MySqlAdapter implements DatabaseAdapterInterface
         $unquoted = preg_replace('/`(?:[^`]|``)*`|"(?:[^"]|"")*"|\'(?:[^\'\\\\]|\\\\.|\'\')*\'/s', '?', $grant);
 
         return preg_replace('/\s*\([^)]*\)/', '', $unquoted ?? '') ?? '';
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function flags(): array
-    {
-        $row = $this->reader->row(self::FLAGS_SQL);
-
-        return [
-            'server_read_only' => $row['server_read_only'] ?? null,
-            'server_super_read_only' => $row['server_super_read_only'] ?? null,
-            'session_transaction_read_only' => $row['session_transaction_read_only'] ?? null,
-        ];
     }
 }

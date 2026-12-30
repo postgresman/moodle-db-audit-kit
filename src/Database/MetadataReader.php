@@ -73,6 +73,31 @@ final class MetadataReader
     }
 
     /**
+     * Reads flags that are only additional evidence. If the server does not report them they are
+     * null, so that this does not discard the results they accompany.
+     *
+     * @param non-empty-list<string> $names expected column names
+     *
+     * @return array<string, bool|null>
+     */
+    public function optionalFlags(string $sql, array $names): array
+    {
+        try {
+            $row = $this->rows($sql)[0] ?? [];
+        } catch (MetadataUnavailableException) {
+            $row = [];
+        }
+
+        $flags = [];
+
+        foreach ($names as $name) {
+            $flags[$name] = isset($row[$name]) ? self::toBool($row[$name]) : null;
+        }
+
+        return $flags;
+    }
+
+    /**
      * Drivers return large and DECIMAL numbers as strings.
      */
     public static function toInt(mixed $value): ?int

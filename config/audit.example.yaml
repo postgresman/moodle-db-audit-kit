@@ -18,7 +18,7 @@ database:
 
 audit:
   profile: free
-  timeout: 5                        # seconds, 1-300
+  timeout: 5                        # seconds, 1-300, for connecting only
   top_tables: 20                    # number of tables listed by DB-004, 1-1000
 
 report:

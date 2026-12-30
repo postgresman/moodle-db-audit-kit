@@ -50,19 +50,22 @@ ACC-001 reads privilege metadata. It never tries to write, not even in a transac
 It never returns `pass`.
 
 **MySQL.** The output of `SHOW GRANTS` for the current account is inspected, at global, schema, table and column
-level. The result is `unknown` when the account has roles, partial revokes that limit global write privileges, or
-privileges whose effect depends on their use (such as `EXECUTE`, `FILE`, `SUPER`, `GRANT OPTION` or dynamic
+level. The privileges of active roles are included. The result is `unknown` when the account has any role (its other
+privileges are not inspected), partial revokes that limit all of its global write privileges, or privileges whose effect depends on their use (such as `EXECUTE`, `FILE`, `SUPER`, `GRANT OPTION` or dynamic
 privileges), unless a definite write privilege is found as well.
 
 **PostgreSQL.** Role attributes and effective privileges, including inherited and `PUBLIC` ones, are inspected in the
-current database: tables, views, columns, sequences, schemas, ownership and the predefined write roles. The result is
-`unknown` when the account belongs to roles it does not inherit from, or can execute `SECURITY DEFINER` functions.
+current database: tables, views, columns, triggers, sequences, schemas, the predefined write roles, and ownership of
+the database, schemas, tables, views and functions. The result is `unknown` when the account belongs to roles it does
+not inherit from, can execute `SECURITY DEFINER` functions, or holds `REFERENCES` or write privileges in schemas it
+cannot currently use, unless a definite write privilege is found as well.
 
 **Not inspected:** views and routines that run with another account's privileges, other PostgreSQL databases on the
-same server, and temporary tables and large objects, which PostgreSQL lets most accounts create by default.
+same server, extensions and foreign servers that can reach other systems, and temporary tables and large objects, which
+PostgreSQL lets most accounts create by default.
 
 **Read-only flags are not privileges.** Values such as `read_only` in MySQL or `transaction_read_only` in PostgreSQL
-are listed as evidence, but never change the result. They describe the current server or session, can often be changed,
+are listed as evidence, or as `unknown` when the server does not report them, but never change the result. They describe the current server or session, can often be changed,
 and say nothing about what the account may do otherwise.
 
 ## TLS
@@ -80,6 +83,8 @@ leaves the machine or a trusted network.
   guarantee it.
 - `verify-ca` is not available for MySQL, because the PHP driver cannot verify the chain without the host name. The
   certificates that MySQL generates automatically do not contain the host name and fail with `verify-full`.
+- Client certificates are optional. The integration tests check with both servers that a trusted one is accepted and an
+  untrusted one is refused. Accounts that *require* a certificate are not part of the automated tests.
 - PostgreSQL refuses a client key that other users can read. Use `chmod 600`.
 - Errors do not contain the certificate and key paths.
 
