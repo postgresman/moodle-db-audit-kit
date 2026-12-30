@@ -1,0 +1,52 @@
+{
+    "name": "moodle-db-audit-kit/moodle-db-audit-kit",
+    "description": "Standalone PHP CLI application for read-only auditing of Moodle database metadata.",
+    "type": "project",
+    "license": "MIT",
+    "keywords": ["moodle", "database", "audit", "mysql", "postgresql", "cli"],
+    "require": {
+        "php": "^8.2",
+        "ext-pdo": "*",
+        "symfony/console": "^7.4",
+        "symfony/yaml": "^7.4"
+    },
+    "require-dev": {
+        "friendsofphp/php-cs-fixer": "^3.64",
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^11.5"
+    },
+    "suggest": {
+        "ext-pdo_mysql": "Required to audit MySQL databases.",
+        "ext-pdo_pgsql": "Required to audit PostgreSQL databases."
+    },
+    "autoload": {
+        "psr-4": {
+            "MoodleDbAuditKit\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "MoodleDbAuditKit\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit --testsuite unit",
+        "test:integration": "phpunit --testsuite integration",
+        "analyse": "phpstan analyse --no-progress --memory-limit=512M",
+        "format": "php-cs-fixer fix",
+        "format:check": "php-cs-fixer check --diff"
+    },
+    "scripts-descriptions": {
+        "test": "Run the unit tests (no database required).",
+        "test:integration": "Run the integration tests (skipped unless AUDIT_TEST_* variables are set).",
+        "analyse": "Run PHPStan.",
+        "format": "Fix code style.",
+        "format:check": "Check code style without changing files."
+    },
+    "config": {
+        "platform": {
+            "php": "8.2.0"
+        },
+        "sort-packages": true
+    }
+}

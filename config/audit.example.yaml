@@ -1,0 +1,20 @@
+# Copy this file to config/audit.yaml (ignored by git) and adjust it.
+# Never put a password here: set the environment variable named by password_env.
+
+database:
+  driver: mysql                     # mysql or pgsql
+  host: 127.0.0.1
+  port: 3306                        # PostgreSQL usually listens on 5432
+  database: moodle
+  username: moodle_audit            # use a dedicated read-only account
+  password_env: MOODLE_DB_PASSWORD  # name of the variable, not the password
+  prefix: mdl_
+
+audit:
+  profile: free
+  timeout: 5                        # seconds, 1-300
+  top_tables: 20                    # 1-1000
+
+report:
+  format: html
+  output: ./reports/audit.html

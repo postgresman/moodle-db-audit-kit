@@ -1,0 +1,66 @@
+# Development and test environment only. Values come from .env (see .env.example).
+name: moodle-db-audit-kit
+
+services:
+  php:
+    build: ./docker/php
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    init: true
+    command: ["sleep", "infinity"]
+    volumes:
+      - .:/app
+    environment:
+      MOODLE_DB_PASSWORD: ${DEV_DB_PASSWORD:?Copy .env.example to .env first}
+      AUDIT_TEST_MYSQL_HOST: mysql
+      AUDIT_TEST_MYSQL_PORT: 3306
+      AUDIT_TEST_MYSQL_DATABASE: ${DEV_DB_NAME}
+      AUDIT_TEST_MYSQL_USERNAME: ${DEV_DB_USER}
+      AUDIT_TEST_MYSQL_PASSWORD: ${DEV_DB_PASSWORD}
+      AUDIT_TEST_PGSQL_HOST: postgres
+      AUDIT_TEST_PGSQL_PORT: 5432
+      AUDIT_TEST_PGSQL_DATABASE: ${DEV_DB_NAME}
+      AUDIT_TEST_PGSQL_USERNAME: ${DEV_DB_USER}
+      AUDIT_TEST_PGSQL_PASSWORD: ${DEV_DB_PASSWORD}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: ${DEV_DB_NAME}
+      MYSQL_USER: ${DEV_DB_USER}
+      MYSQL_PASSWORD: ${DEV_DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DEV_MYSQL_ROOT_PASSWORD}
+    ports:
+      - "127.0.0.1:${DEV_MYSQL_HOST_PORT}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      # TCP, because the temporary server used during initialization is socket-only.
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysqladmin ping -h 127.0.0.1 -u $$MYSQL_USER --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: ${DEV_DB_NAME}
+      POSTGRES_USER: ${DEV_DB_USER}
+      POSTGRES_PASSWORD: ${DEV_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${DEV_PGSQL_HOST_PORT}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  mysql-data:
+  postgres-data:

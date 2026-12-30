@@ -1,0 +1,14 @@
+/vendor/
+/reports/
+
+# Local configuration and secrets
+/.env
+/config/*.yaml
+!/config/audit.example.yaml
+
+# Tool caches
+/.phpunit.cache/
+/.php-cs-fixer.cache
+
+# IDE
+/.idea/
